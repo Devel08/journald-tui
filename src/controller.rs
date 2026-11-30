@@ -196,9 +196,24 @@ impl Controller {
             Constraint::Fill(1),
         ];
 
+        let rendered_logs_count = self
+            .logs
+            .iter()
+            .filter(|log| {
+                matches_search_query(
+                    &log.message,
+                    log.process_name.as_deref(),
+                    log.systemd_unit.as_deref(),
+                    log.hostname.as_deref(),
+                    &self.search_query,
+                )
+            })
+            .count();
+
         let block = Block::default()
             .title(format!(
-                " journald-tui | Showing last {} logs ",
+                " journald-tui | Showing [{}/{}] logs ",
+                rendered_logs_count,
                 self.logs.len()
             ))
             .borders(Borders::ALL);
