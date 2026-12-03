@@ -1,7 +1,9 @@
 use crate::model::JournalEntry;
 
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent},
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, MouseEventKind,
+    },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -36,6 +38,7 @@ pub struct Controller {
     rx: Receiver<JournalEntry>,
     table_state: TableState,
     scroll_state: ScrollbarState,
+    table_area: Rect,
 }
 
 enum LoopAction {
@@ -123,6 +126,7 @@ impl Controller {
             rx,
             table_state: TableState::default(),
             scroll_state: ScrollbarState::default(),
+            table_area: Rect::default(),
         }
     }
 
@@ -164,7 +168,7 @@ impl Controller {
     pub fn init(&self) -> Result<Terminal<CrosstermBackend<Stdout>>, Box<dyn std::error::Error>> {
         enable_raw_mode()?;
         let mut stdout = io::stdout();
-        execute!(stdout, EnterAlternateScreen)?;
+        execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
         let backend = CrosstermBackend::new(stdout);
         let terminal = Terminal::new(backend)?;
         Ok(terminal)
@@ -175,7 +179,11 @@ impl Controller {
         terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         disable_raw_mode()?;
-        execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+        execute!(
+            terminal.backend_mut(),
+            LeaveAlternateScreen,
+            DisableMouseCapture
+        )?;
         terminal.show_cursor()?;
         Ok(())
     }
@@ -274,6 +282,7 @@ impl Controller {
         .highlight_symbol(">> ");
 
         let table_area = area;
+        self.table_area = table_area;
 
         f.render_stateful_widget(table, table_area, &mut self.table_state);
 
@@ -393,6 +402,71 @@ impl Controller {
         }
     }
 
+    fn filtered_logs_count(&self) -> usize {
+        self.logs
+            .iter()
+            .filter(|log| {
+                matches_search_query(
+                    &log.message,
+                    log.process_name.as_deref(),
+                    log.systemd_unit.as_deref(),
+                    log.hostname.as_deref(),
+                    &self.search_query,
+                )
+            })
+            .count()
+    }
+
+    fn select_next(&mut self) {
+        if self.filtered_logs_count() == 0 {
+            return;
+        }
+        let i = match self.table_state.selected() {
+            Some(i) if i + 1 < self.filtered_logs_count() => i + 1,
+            Some(i) => i,
+            None => 0,
+        };
+        self.table_state.select(Some(i));
+        self.scroll_state = self.scroll_state.position(i);
+    }
+
+    fn select_previous(&mut self) {
+        let i = match self.table_state.selected() {
+            Some(i) if i > 0 => i - 1,
+            _ => 0,
+        };
+        self.table_state.select(Some(i));
+        self.scroll_state = self.scroll_state.position(i);
+    }
+
+    // Handle mouse wheel and clicks on the table.
+    fn handle_mouse(&mut self, kind: MouseEventKind, row: u16) -> bool {
+        match kind {
+            MouseEventKind::ScrollDown => {
+                self.select_next();
+                true
+            }
+            MouseEventKind::ScrollUp => {
+                self.select_previous();
+                true
+            }
+            MouseEventKind::Down(_) => {
+                let first_row = self.table_area.y + 2;
+                if row < first_row || row >= self.table_area.bottom().saturating_sub(1) {
+                    return false;
+                }
+                let index = self.table_state.offset() + (row - first_row) as usize;
+                if index < self.filtered_logs_count() {
+                    self.table_state.select(Some(index));
+                    self.scroll_state = self.scroll_state.position(index);
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     // Returns a `LoopAction` enum
     // Continue -> the event loop continues and passes render state
     // Quit -> user pressed `q`, breaks the event loop.
@@ -468,49 +542,13 @@ impl Controller {
                     }
                 }
                 KeyCode::Down => {
-                    let filtered_count = self
-                        .logs
-                        .iter()
-                        .filter(|log| {
-                            matches_search_query(
-                                &log.message,
-                                log.process_name.as_deref(),
-                                log.systemd_unit.as_deref(),
-                                log.hostname.as_deref(),
-                                &self.search_query,
-                            )
-                        })
-                        .count();
-
-                    let i = match self.table_state.selected() {
-                        Some(i) => {
-                            if i >= filtered_count.saturating_sub(1) {
-                                i
-                            } else {
-                                i + 1
-                            }
-                        }
-                        None => 0,
-                    };
-                    self.table_state.select(Some(i));
-                    self.scroll_state = self.scroll_state.position(i);
+                    self.select_next();
                     LoopAction::Continue {
                         should_render: true,
                     }
                 }
                 KeyCode::Up => {
-                    let i = match self.table_state.selected() {
-                        Some(i) => {
-                            if i == 0 {
-                                0
-                            } else {
-                                i - 1
-                            }
-                        }
-                        None => 0,
-                    };
-                    self.table_state.select(Some(i));
-                    self.scroll_state = self.scroll_state.position(i);
+                    self.select_previous();
                     LoopAction::Continue {
                         should_render: true,
                     }
@@ -584,6 +622,9 @@ impl Controller {
                             should_render = render;
                         }
                     },
+                    Event::Mouse(mouse) => {
+                        should_render = self.handle_mouse(mouse.kind, mouse.row);
+                    }
                     Event::Resize(_, _) => {
                         terminal.autoresize()?;
                         terminal.clear()?;
