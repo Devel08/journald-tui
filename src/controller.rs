@@ -10,7 +10,7 @@ use crossterm::{
 use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
-    layout::{Constraint, Direction, Layout, Position, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{
@@ -376,17 +376,31 @@ impl Controller {
     }
 
     pub fn draw_status_bar(&mut self, f: &mut Frame, area: Rect) {
-        let status_bar = Paragraph::new(
+        let style = Style::default()
+            .bg(Color::Gray)
+            .fg(Color::Black)
+            .add_modifier(Modifier::BOLD);
+
+        let chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(0), Constraint::Length(12)])
+            .split(area);
+
+        let hints = Paragraph::new(
             " [↑] Up  [↓] Down  [/] Search [g] Global search mode [y] Copy message [q] Quit ",
         )
-        .block(Block::default())
-        .style(
-            Style::default()
-                .bg(Color::Gray)
-                .fg(Color::Black)
-                .add_modifier(Modifier::BOLD),
-        );
-        f.render_widget(status_bar, area);
+        .style(style);
+
+        let position = Paragraph::new(format!(
+            "[{}/{}]",
+            self.table_state.selected().map_or(0, |i| i + 1),
+            self.filtered_logs_count()
+        ))
+        .alignment(Alignment::Right)
+        .style(style);
+
+        f.render_widget(hints, chunks[0]);
+        f.render_widget(position, chunks[1]);
     }
 
     pub fn draw_search(&mut self, f: &mut Frame, area: Rect) {
