@@ -30,7 +30,7 @@ use tokio::sync::mpsc::Receiver;
 use arboard::Clipboard;
 
 pub struct Controller {
-    clipboard: Clipboard,
+    clipboard: Option<Clipboard>,
     search_query: String,
     is_searching: bool,
     global_filter: Arc<Mutex<Option<String>>>,
@@ -118,7 +118,7 @@ pub fn matches_search_query(
 impl Controller {
     pub fn new(rx: Receiver<JournalEntry>) -> Self {
         Self {
-            clipboard: Clipboard::new().unwrap(),
+            clipboard: Clipboard::new().ok(),
             search_query: String::new(),
             is_searching: false,
             global_filter: Arc::new(Mutex::new(None)),
@@ -535,11 +535,13 @@ impl Controller {
                 }
                 KeyCode::Char('y') => {
                     // Set the clipboard's text to the selected log's message
-                    let _ = self.clipboard.set_text(
-                        self.logs[self.table_state.selected().unwrap_or(0)]
-                            .message
-                            .clone(),
-                    );
+                    if let Some(clipboard) = &mut self.clipboard {
+                        let _ = clipboard.set_text(
+                            self.logs[self.table_state.selected().unwrap_or(0)]
+                                .message
+                                .clone(),
+                        );
+                    }
 
                     LoopAction::Continue {
                         should_render: false,
