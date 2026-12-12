@@ -54,7 +54,6 @@ enum LoopAction {
 
 // Should we move that in model.rs?
 enum SearchQueryProperty<'a> {
-    #[allow(dead_code)]
     Timestamp(&'a str),
     Hostname(&'a str),
     Unit(&'a str),
@@ -97,6 +96,7 @@ pub fn matches_search_query(
     process: Option<&str>,
     unit: Option<&str>,
     hostname: Option<&str>,
+    timestamp: &str,
     query: &str,
 ) -> bool {
     match SearchQueryProperty::parse_all(query) {
@@ -105,10 +105,23 @@ pub fn matches_search_query(
             SearchQueryProperty::Process(proc) => process.unwrap_or("").contains(proc),
             SearchQueryProperty::Unit(systemd_unit) => unit.unwrap_or("").contains(systemd_unit),
             SearchQueryProperty::Hostname(host) => hostname.unwrap_or("").contains(host),
-            &SearchQueryProperty::Timestamp(_) => todo!(),
+            SearchQueryProperty::Timestamp(ts) => format_entry_timestamp(timestamp).contains(ts),
         }),
         None => message.contains(query),
     }
+}
+
+fn format_entry_timestamp(entry_ts: &str) -> String {
+    entry_ts
+        .parse::<i64>()
+        .ok()
+        .and_then(|us| Timestamp::from_microsecond(us).ok())
+        .map(|ts| {
+            ts.to_zoned_datetime(TimeZone::system())
+                .strftime("%d.%m.%Y %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 // ============================================================================
@@ -213,6 +226,7 @@ impl Controller {
                     log.process_name.as_deref(),
                     log.systemd_unit.as_deref(),
                     log.hostname.as_deref(),
+                    &log.timestamp,
                     &self.search_query,
                 )
             })
@@ -226,8 +240,6 @@ impl Controller {
             ))
             .borders(Borders::ALL);
 
-        let tz = TimeZone::system();
-
         let table = Table::new(
             //Make rows out of the logs data
             self.logs
@@ -238,22 +250,13 @@ impl Controller {
                         log.process_name.as_deref(),
                         log.systemd_unit.as_deref(),
                         log.hostname.as_deref(),
+                        &log.timestamp,
                         &self.search_query,
                     )
                 })
                 .map(|log| {
                     // Convert the unix epoch timestamp into human readable one
-                    let time = log
-                        .timestamp
-                        .parse::<i64>()
-                        .ok()
-                        .and_then(|us| Timestamp::from_microsecond(us).ok())
-                        .map(|ts| {
-                            ts.to_zoned_datetime(tz.clone())
-                                .strftime("%d.%m.%Y %H:%M:%S")
-                                .to_string()
-                        })
-                        .unwrap_or_else(|| "unknown".to_string());
+                    let time = format_entry_timestamp(&log.timestamp);
 
                     let unit = log.systemd_unit.as_deref().unwrap_or("unknown");
                     let process = log.process_name.as_deref().unwrap_or("unknown");
@@ -307,6 +310,7 @@ impl Controller {
                     log.process_name.as_deref(),
                     log.systemd_unit.as_deref(),
                     log.hostname.as_deref(),
+                    &log.timestamp,
                     &self.search_query,
                 )
             })
@@ -425,6 +429,7 @@ impl Controller {
                     log.process_name.as_deref(),
                     log.systemd_unit.as_deref(),
                     log.hostname.as_deref(),
+                    &log.timestamp,
                     &self.search_query,
                 )
             })

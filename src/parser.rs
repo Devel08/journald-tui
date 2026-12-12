@@ -66,6 +66,13 @@ pub fn start_log_stream(
 
         match entry_res {
             Ok(Some(entry)) => {
+                let timestamp = journal
+                    .timestamp()
+                    .ok()
+                    .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+                    .map(|d| d.as_micros().to_string())
+                    .unwrap_or_default();
+
                 let should_send = match &target_filter {
                     Some(query) => {
                         let msg = entry.get("MESSAGE").map(String::as_str).unwrap_or("");
@@ -75,20 +82,13 @@ pub fn start_log_stream(
                             .map(String::as_str);
                         let unit = entry.get("_SYSTEMD_UNIT").map(String::as_str);
                         let hostname = entry.get("_HOSTNAME").map(String::as_str);
-                        matches_search_query(msg, proc, unit, hostname, query)
+                        matches_search_query(msg, proc, unit, hostname, &timestamp, query)
                     }
 
                     None => true,
                 };
 
                 if should_send {
-                    let timestamp = journal
-                        .timestamp()
-                        .ok()
-                        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                        .map(|d| d.as_micros().to_string())
-                        .unwrap_or_default();
-
                     if tx.blocking_send(to_entry(&entry, timestamp)).is_err() {
                         break;
                     }
