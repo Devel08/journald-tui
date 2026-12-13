@@ -39,6 +39,7 @@ pub struct Controller {
     table_state: TableState,
     scroll_state: ScrollbarState,
     table_area: Rect,
+    sort_column: Option<usize>,
 }
 
 enum LoopAction {
@@ -140,6 +141,7 @@ impl Controller {
             table_state: TableState::default(),
             scroll_state: ScrollbarState::default(),
             table_area: Rect::default(),
+            sort_column: None,
         }
     }
 
@@ -201,7 +203,21 @@ impl Controller {
         Ok(())
     }
 
+    fn sort_logs(&mut self) {
+        let Some(column) = self.sort_column else {
+            return;
+        };
+        self.logs.sort_by(|a, b| match column {
+            0 => a.timestamp.cmp(&b.timestamp),
+            1 => a.systemd_unit.cmp(&b.systemd_unit),
+            2 => a.process_name.cmp(&b.process_name),
+            _ => a.message.cmp(&b.message),
+        });
+    }
+
     pub fn draw_table(&mut self, f: &mut Frame, area: Rect) {
+        self.sort_logs();
+
         let header_row = Row::new(vec![
             Cell::from("TIMESTAMP"),
             Cell::from("UNIT"),
@@ -212,7 +228,7 @@ impl Controller {
 
         let widths = [
             Constraint::Length(19),
-            Constraint::Max(25),
+            Constraint::Length(25),
             Constraint::Length(16),
             Constraint::Fill(1),
         ];
@@ -458,8 +474,23 @@ impl Controller {
         self.scroll_state = self.scroll_state.position(i);
     }
 
+    fn column_at(&self, x: u16) -> usize {
+        let offset = 1 + if self.table_state.selected().is_some() {
+            3
+        } else {
+            0
+        };
+        let x = x.saturating_sub(self.table_area.x + offset);
+        match x {
+            0..=23 => 0,
+            24..=53 => 1,
+            54..=74 => 2,
+            _ => 3,
+        }
+    }
+
     // Handle mouse wheel and clicks on the table.
-    fn handle_mouse(&mut self, kind: MouseEventKind, row: u16) -> bool {
+    fn handle_mouse(&mut self, kind: MouseEventKind, column: u16, row: u16) -> bool {
         match kind {
             MouseEventKind::ScrollDown => {
                 self.select_next();
@@ -470,6 +501,12 @@ impl Controller {
                 true
             }
             MouseEventKind::Down(_) => {
+                if row == self.table_area.y + 1 {
+                    self.sort_column = Some(self.column_at(column));
+                    self.table_state.select(Some(0));
+                    self.scroll_state = self.scroll_state.position(0);
+                    return true;
+                }
                 let first_row = self.table_area.y + 2;
                 if row < first_row || row >= self.table_area.bottom().saturating_sub(1) {
                     return false;
@@ -594,7 +631,14 @@ impl Controller {
                 // Maybe we should parse that with clap-rs
                 // and make 100 default if argument is not provided
                 if self.global_filter.lock().unwrap().is_none() && self.logs.len() > 100 {
-                    self.logs.remove(0);
+                    if let Some((oldest, _)) = self
+                        .logs
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, log)| log.timestamp.parse::<i64>().unwrap_or(0))
+                    {
+                        self.logs.remove(oldest);
+                    }
                 }
                 should_render = true;
             }
@@ -644,7 +688,7 @@ impl Controller {
                         }
                     },
                     Event::Mouse(mouse) => {
-                        should_render = self.handle_mouse(mouse.kind, mouse.row);
+                        should_render = self.handle_mouse(mouse.kind, mouse.column, mouse.row);
                     }
                     Event::Resize(_, _) => {
                         terminal.autoresize()?;
