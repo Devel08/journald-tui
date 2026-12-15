@@ -35,6 +35,8 @@ pub struct Controller {
     is_searching: bool,
     global_filter: Arc<Mutex<Option<String>>>,
     logs: Vec<JournalEntry>,
+    filtered_logs: Vec<JournalEntry>,
+    dirty: bool,
     rx: Receiver<JournalEntry>,
     table_state: TableState,
     scroll_state: ScrollbarState,
@@ -90,6 +92,23 @@ impl<'a> SearchQueryProperty<'a> {
             })
             .collect()
     }
+
+    fn matches(
+        &self,
+        message: &str,
+        process: Option<&str>,
+        unit: Option<&str>,
+        hostname: Option<&str>,
+        timestamp: &str,
+    ) -> bool {
+        match self {
+            Self::Message(msg) => message.contains(msg),
+            Self::Process(proc) => process.unwrap_or("").contains(proc),
+            Self::Unit(systemd_unit) => unit.unwrap_or("").contains(systemd_unit),
+            Self::Hostname(host) => hostname.unwrap_or("").contains(host),
+            Self::Timestamp(ts) => format_entry_timestamp(timestamp).contains(ts),
+        }
+    }
 }
 
 pub fn matches_search_query(
@@ -101,13 +120,9 @@ pub fn matches_search_query(
     query: &str,
 ) -> bool {
     match SearchQueryProperty::parse_all(query) {
-        Some(properties) => properties.iter().all(|prop| match prop {
-            SearchQueryProperty::Message(msg) => message.contains(msg),
-            SearchQueryProperty::Process(proc) => process.unwrap_or("").contains(proc),
-            SearchQueryProperty::Unit(systemd_unit) => unit.unwrap_or("").contains(systemd_unit),
-            SearchQueryProperty::Hostname(host) => hostname.unwrap_or("").contains(host),
-            SearchQueryProperty::Timestamp(ts) => format_entry_timestamp(timestamp).contains(ts),
-        }),
+        Some(properties) => properties
+            .iter()
+            .all(|prop| prop.matches(message, process, unit, hostname, timestamp)),
         None => message.contains(query),
     }
 }
@@ -137,6 +152,8 @@ impl Controller {
             is_searching: false,
             global_filter: Arc::new(Mutex::new(None)),
             logs: Vec::new(),
+            filtered_logs: Vec::new(),
+            dirty: false,
             rx,
             table_state: TableState::default(),
             scroll_state: ScrollbarState::default(),
@@ -157,6 +174,7 @@ impl Controller {
         *self.global_filter.lock().unwrap() = Some(self.search_query.clone());
         self.search_query.clear();
         self.logs.clear();
+        self.dirty = true;
         while self.rx.try_recv().is_ok() {}
         self.table_state.select(Some(0));
         self.scroll_state = self.scroll_state.position(0);
@@ -167,6 +185,7 @@ impl Controller {
         *self.global_filter.lock().unwrap() = None;
         self.search_query.clear();
         self.logs.clear();
+        self.dirty = true;
         while self.rx.try_recv().is_ok() {}
         self.table_state.select(Some(0));
         self.scroll_state = self.scroll_state.position(0);
@@ -215,8 +234,34 @@ impl Controller {
         });
     }
 
-    pub fn draw_table(&mut self, f: &mut Frame, area: Rect) {
+    fn refresh_filtered_logs(&mut self) {
+        if !self.dirty {
+            return;
+        }
         self.sort_logs();
+        let properties = SearchQueryProperty::parse_all(&self.search_query);
+        self.filtered_logs = self
+            .logs
+            .iter()
+            .filter(|log| match &properties {
+                Some(properties) => properties.iter().all(|prop| {
+                    prop.matches(
+                        &log.message,
+                        log.process_name.as_deref(),
+                        log.systemd_unit.as_deref(),
+                        log.hostname.as_deref(),
+                        &log.timestamp,
+                    )
+                }),
+                None => log.message.contains(&self.search_query),
+            })
+            .cloned()
+            .collect();
+        self.dirty = false;
+    }
+
+    pub fn draw_table(&mut self, f: &mut Frame, area: Rect) {
+        self.refresh_filtered_logs();
 
         let header_row = Row::new(vec![
             Cell::from("TIMESTAMP"),
@@ -233,20 +278,7 @@ impl Controller {
             Constraint::Fill(1),
         ];
 
-        let rendered_logs_count = self
-            .logs
-            .iter()
-            .filter(|log| {
-                matches_search_query(
-                    &log.message,
-                    log.process_name.as_deref(),
-                    log.systemd_unit.as_deref(),
-                    log.hostname.as_deref(),
-                    &log.timestamp,
-                    &self.search_query,
-                )
-            })
-            .count();
+        let rendered_logs_count = self.filtered_logs.len();
 
         let block = Block::default()
             .title(format!(
@@ -257,41 +289,29 @@ impl Controller {
             .borders(Borders::ALL);
 
         let table = Table::new(
-            //Make rows out of the logs data
-            self.logs
-                .iter()
-                .filter(|log| {
-                    matches_search_query(
-                        &log.message,
-                        log.process_name.as_deref(),
-                        log.systemd_unit.as_deref(),
-                        log.hostname.as_deref(),
-                        &log.timestamp,
-                        &self.search_query,
-                    )
-                })
-                .map(|log| {
-                    // Convert the unix epoch timestamp into human readable one
-                    let time = format_entry_timestamp(&log.timestamp);
+            //Make rows out of the filtered logs data
+            self.filtered_logs.iter().map(|log| {
+                // Convert the unix epoch timestamp into human readable one
+                let time = format_entry_timestamp(&log.timestamp);
 
-                    let unit = log.systemd_unit.as_deref().unwrap_or("unknown");
-                    let process = log.process_name.as_deref().unwrap_or("unknown");
-                    let message = &log.message;
+                let unit = log.systemd_unit.as_deref().unwrap_or("unknown");
+                let process = log.process_name.as_deref().unwrap_or("unknown");
+                let message = &log.message;
 
-                    // https://www.rfc-editor.org/info/rfc5424/
-                    let log_style = match log.priority.as_deref() {
-                        Some("0" | "1" | "2" | "3") => Style::default().fg(Color::Red),
-                        Some("4") => Style::default().fg(Color::LightYellow),
-                        _ => Style::default().fg(Color::Gray),
-                    };
+                // https://www.rfc-editor.org/info/rfc5424/
+                let log_style = match log.priority.as_deref() {
+                    Some("0" | "1" | "2" | "3") => Style::default().fg(Color::Red),
+                    Some("4") => Style::default().fg(Color::LightYellow),
+                    _ => Style::default().fg(Color::Gray),
+                };
 
-                    Row::new(vec![
-                        Cell::from(time),
-                        Cell::from(unit.to_string()),
-                        Cell::from(process.to_string()),
-                        Cell::from(message.to_string()).style(log_style),
-                    ])
-                }),
+                Row::new(vec![
+                    Cell::from(time),
+                    Cell::from(unit.to_string()),
+                    Cell::from(process.to_string()),
+                    Cell::from(message.to_string()).style(log_style),
+                ])
+            }),
             widths,
         )
         .header(header_row)
@@ -312,26 +332,12 @@ impl Controller {
         f.render_stateful_widget(scrollbar, table_area, &mut self.scroll_state);
 
         // update the scrollbar according to the count of the logs
-        self.scroll_state = self.scroll_state.content_length(self.logs.len());
+        self.scroll_state = self.scroll_state.content_length(rendered_logs_count);
     }
 
     pub fn draw_metadata(&mut self, f: &mut Frame, area: Rect) {
         let selected_index = self.table_state.selected().unwrap_or(0);
-        let Some(log) = self
-            .logs
-            .iter()
-            .filter(|log| {
-                matches_search_query(
-                    &log.message,
-                    log.process_name.as_deref(),
-                    log.systemd_unit.as_deref(),
-                    log.hostname.as_deref(),
-                    &log.timestamp,
-                    &self.search_query,
-                )
-            })
-            .nth(selected_index)
-        else {
+        let Some(log) = self.filtered_logs.get(selected_index) else {
             return;
         };
 
@@ -414,7 +420,7 @@ impl Controller {
         let position = Paragraph::new(format!(
             "[{}/{}]",
             self.table_state.selected().map_or(0, |i| i + 1),
-            self.filtered_logs_count()
+            self.filtered_logs.len()
         ))
         .alignment(Alignment::Right)
         .style(style);
@@ -436,28 +442,13 @@ impl Controller {
         }
     }
 
-    fn filtered_logs_count(&self) -> usize {
-        self.logs
-            .iter()
-            .filter(|log| {
-                matches_search_query(
-                    &log.message,
-                    log.process_name.as_deref(),
-                    log.systemd_unit.as_deref(),
-                    log.hostname.as_deref(),
-                    &log.timestamp,
-                    &self.search_query,
-                )
-            })
-            .count()
-    }
-
     fn select_next(&mut self) {
-        if self.filtered_logs_count() == 0 {
+        let count = self.filtered_logs.len();
+        if count == 0 {
             return;
         }
         let i = match self.table_state.selected() {
-            Some(i) if i + 1 < self.filtered_logs_count() => i + 1,
+            Some(i) if i + 1 < count => i + 1,
             Some(i) => i,
             None => 0,
         };
@@ -503,6 +494,7 @@ impl Controller {
             MouseEventKind::Down(_) => {
                 if row == self.table_area.y + 1 {
                     self.sort_column = Some(self.column_at(column));
+                    self.dirty = true;
                     self.table_state.select(Some(0));
                     self.scroll_state = self.scroll_state.position(0);
                     return true;
@@ -512,7 +504,7 @@ impl Controller {
                     return false;
                 }
                 let index = self.table_state.offset() + (row - first_row) as usize;
-                if index < self.filtered_logs_count() {
+                if index < self.filtered_logs.len() {
                     self.table_state.select(Some(index));
                     self.scroll_state = self.scroll_state.position(index);
                     return true;
@@ -532,6 +524,7 @@ impl Controller {
             match key.code {
                 KeyCode::Char(c) => {
                     self.search_query.push(c);
+                    self.dirty = true;
                     self.table_state.select(Some(0));
                     self.scroll_state = self.scroll_state.position(0);
                     LoopAction::Continue {
@@ -540,6 +533,7 @@ impl Controller {
                 }
                 KeyCode::Backspace => {
                     self.search_query.pop();
+                    self.dirty = true;
                     self.table_state.select(Some(0));
                     self.scroll_state = self.scroll_state.position(0);
                     LoopAction::Continue {
@@ -555,6 +549,7 @@ impl Controller {
                 }
                 KeyCode::Esc => {
                     self.search_query.clear();
+                    self.dirty = true;
                     self.is_searching = false;
                     self.table_state.select(Some(0));
                     self.scroll_state = self.scroll_state.position(0);
@@ -577,12 +572,12 @@ impl Controller {
                 }
                 KeyCode::Char('y') => {
                     // Set the clipboard's text to the selected log's message
-                    if let Some(clipboard) = &mut self.clipboard {
-                        let _ = clipboard.set_text(
-                            self.logs[self.table_state.selected().unwrap_or(0)]
-                                .message
-                                .clone(),
-                        );
+                    if let Some(clipboard) = &mut self.clipboard
+                        && let Some(log) = self
+                            .filtered_logs
+                            .get(self.table_state.selected().unwrap_or(0))
+                    {
+                        let _ = clipboard.set_text(log.message.clone());
                     }
 
                     LoopAction::Continue {
@@ -592,6 +587,7 @@ impl Controller {
                 KeyCode::Char('/') => {
                     // delete the old query
                     self.search_query.clear();
+                    self.dirty = true;
                     self.is_searching = true;
                     self.table_state.select(Some(0));
                     self.scroll_state = self.scroll_state.position(0);
@@ -626,12 +622,13 @@ impl Controller {
         let mut should_render = true;
 
         loop {
+            let mut logs_changed = false;
             while let Ok(entry) = self.rx.try_recv() {
                 self.logs.push(entry);
                 // Maybe we should parse that with clap-rs
                 // and make 100 default if argument is not provided
-                if self.global_filter.lock().unwrap().is_none() && self.logs.len() > 100 {
-                    if let Some((oldest, _)) = self
+                if self.global_filter.lock().unwrap().is_none() && self.logs.len() > 100
+                    && let Some((oldest, _)) = self
                         .logs
                         .iter()
                         .enumerate()
@@ -639,8 +636,11 @@ impl Controller {
                     {
                         self.logs.remove(oldest);
                     }
-                }
+                logs_changed = true;
                 should_render = true;
+            }
+            if logs_changed {
+                self.dirty = true;
             }
 
             if should_render {
