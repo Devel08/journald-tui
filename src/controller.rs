@@ -36,6 +36,7 @@ pub struct Controller {
     global_filter: Arc<Mutex<Option<String>>>,
     logs: Vec<JournalEntry>,
     filtered_logs: Vec<JournalEntry>,
+    sorted_indices: Vec<usize>,
     dirty: bool,
     rx: Receiver<JournalEntry>,
     table_state: TableState,
@@ -153,6 +154,7 @@ impl Controller {
             global_filter: Arc::new(Mutex::new(None)),
             logs: Vec::new(),
             filtered_logs: Vec::new(),
+            sorted_indices: Vec::new(),
             dirty: false,
             rx,
             table_state: TableState::default(),
@@ -222,15 +224,20 @@ impl Controller {
         Ok(())
     }
 
-    fn sort_logs(&mut self) {
+    fn sort_indices(&mut self) {
+        self.sorted_indices = (0..self.logs.len()).collect();
         let Some(column) = self.sort_column else {
             return;
         };
-        self.logs.sort_by(|a, b| match column {
-            0 => a.timestamp.cmp(&b.timestamp),
-            1 => a.systemd_unit.cmp(&b.systemd_unit),
-            2 => a.process_name.cmp(&b.process_name),
-            _ => a.message.cmp(&b.message),
+        let logs = &self.logs;
+        self.sorted_indices.sort_by(|&a, &b| {
+            let (a, b) = (&logs[a], &logs[b]);
+            match column {
+                0 => a.timestamp.cmp(&b.timestamp),
+                1 => a.systemd_unit.cmp(&b.systemd_unit),
+                2 => a.process_name.cmp(&b.process_name),
+                _ => a.message.cmp(&b.message),
+            }
         });
     }
 
@@ -238,24 +245,27 @@ impl Controller {
         if !self.dirty {
             return;
         }
-        self.sort_logs();
+        self.sort_indices();
         let properties = SearchQueryProperty::parse_all(&self.search_query);
         self.filtered_logs = self
-            .logs
+            .sorted_indices
             .iter()
-            .filter(|log| match &properties {
-                Some(properties) => properties.iter().all(|prop| {
-                    prop.matches(
-                        &log.message,
-                        log.process_name.as_deref(),
-                        log.systemd_unit.as_deref(),
-                        log.hostname.as_deref(),
-                        &log.timestamp,
-                    )
-                }),
-                None => log.message.contains(&self.search_query),
+            .filter_map(|&i| {
+                let log = &self.logs[i];
+                let matches = match &properties {
+                    Some(properties) => properties.iter().all(|prop| {
+                        prop.matches(
+                            &log.message,
+                            log.process_name.as_deref(),
+                            log.systemd_unit.as_deref(),
+                            log.hostname.as_deref(),
+                            &log.timestamp,
+                        )
+                    }),
+                    None => log.message.contains(&self.search_query),
+                };
+                matches.then(|| log.clone())
             })
-            .cloned()
             .collect();
         self.dirty = false;
     }
