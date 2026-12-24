@@ -1,3 +1,4 @@
+use crate::config::Config;
 use crate::model::JournalEntry;
 
 use crossterm::{
@@ -11,7 +12,7 @@ use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
     layout::{Alignment, Constraint, Direction, Layout, Position, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{
         Block, Borders, Cell, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState,
@@ -30,6 +31,7 @@ use tokio::sync::mpsc::Receiver;
 use arboard::Clipboard;
 
 pub struct Controller {
+    config: Config,
     clipboard: Option<Clipboard>,
     search_query: String,
     is_searching: bool,
@@ -147,7 +149,12 @@ fn format_entry_timestamp(entry_ts: &str) -> String {
 
 impl Controller {
     pub fn new(rx: Receiver<JournalEntry>) -> Self {
+        Self::with_config(rx, Config::default())
+    }
+
+    pub fn with_config(rx: Receiver<JournalEntry>, config: Config) -> Self {
         Self {
+            config,
             clipboard: Clipboard::new().ok(),
             search_query: String::new(),
             is_searching: false,
@@ -279,7 +286,11 @@ impl Controller {
             Cell::from("PROCESS"),
             Cell::from("MESSAGE"),
         ])
-        .style(Style::default().bg(Color::LightBlue).fg(Color::Black));
+        .style(
+            Style::default()
+                .bg(self.config.theme.header_bg)
+                .fg(self.config.theme.header_fg),
+        );
 
         let widths = [
             Constraint::Length(19),
@@ -309,10 +320,11 @@ impl Controller {
                 let message = &log.message;
 
                 // https://www.rfc-editor.org/info/rfc5424/
+                let theme = &self.config.theme;
                 let log_style = match log.priority.as_deref() {
-                    Some("0" | "1" | "2" | "3") => Style::default().fg(Color::Red),
-                    Some("4") => Style::default().fg(Color::LightYellow),
-                    _ => Style::default().fg(Color::Gray),
+                    Some("0" | "1" | "2" | "3") => Style::default().fg(theme.priority_critical_fg),
+                    Some("4") => Style::default().fg(theme.priority_warning_fg),
+                    _ => Style::default().fg(theme.priority_normal_fg),
                 };
 
                 Row::new(vec![
@@ -327,7 +339,7 @@ impl Controller {
         .header(header_row)
         .block(block)
         .column_spacing(5)
-        .row_highlight_style(Style::default().bg(Color::DarkGray))
+        .row_highlight_style(Style::default().bg(self.config.theme.selected_bg))
         .highlight_symbol(">> ");
 
         let table_area = area;
@@ -381,7 +393,7 @@ impl Controller {
             .constraints([Constraint::Percentage(35), Constraint::Percentage(65)])
             .split(inner_area);
 
-        let label_style = Style::default().fg(Color::Cyan);
+        let label_style = Style::default().fg(self.config.theme.metadata_label_fg);
 
         let metadata = vec![
             Line::from(vec![
@@ -413,8 +425,8 @@ impl Controller {
 
     pub fn draw_status_bar(&mut self, f: &mut Frame, area: Rect) {
         let style = Style::default()
-            .bg(Color::Gray)
-            .fg(Color::Black)
+            .bg(self.config.theme.status_bar_bg)
+            .fg(self.config.theme.status_bar_fg)
             .add_modifier(Modifier::BOLD);
 
         let chunks = Layout::default()
@@ -637,15 +649,16 @@ impl Controller {
                 self.logs.push(entry);
                 // Maybe we should parse that with clap-rs
                 // and make 100 default if argument is not provided
-                if self.global_filter.lock().unwrap().is_none() && self.logs.len() > 100
+                if self.global_filter.lock().unwrap().is_none()
+                    && self.logs.len() > 100
                     && let Some((oldest, _)) = self
                         .logs
                         .iter()
                         .enumerate()
                         .min_by_key(|(_, log)| log.timestamp.parse::<i64>().unwrap_or(0))
-                    {
-                        self.logs.remove(oldest);
-                    }
+                {
+                    self.logs.remove(oldest);
+                }
                 logs_changed = true;
                 should_render = true;
             }

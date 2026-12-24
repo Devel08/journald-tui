@@ -88,10 +88,9 @@ pub fn start_log_stream(
                     None => true,
                 };
 
-                if should_send
-                    && tx.blocking_send(to_entry(&entry, timestamp)).is_err() {
-                        break;
-                    }
+                if should_send && tx.blocking_send(to_entry(&entry, timestamp)).is_err() {
+                    break;
+                }
             }
             Ok(None) => continue,
             Err(err) => {
