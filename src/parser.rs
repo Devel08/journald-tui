@@ -1,3 +1,4 @@
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -21,7 +22,7 @@ fn to_entry(entry: &std::collections::BTreeMap<String, String>, timestamp: Strin
 }
 
 pub fn start_log_stream(
-    tx: tokio::sync::mpsc::Sender<JournalEntry>,
+    tx: SyncSender<JournalEntry>,
     global_filter: Arc<Mutex<Option<String>>>,
 ) {
     let mut journal = match OpenOptions::default().open() {
@@ -88,7 +89,7 @@ pub fn start_log_stream(
                     None => true,
                 };
 
-                if should_send && tx.blocking_send(to_entry(&entry, timestamp)).is_err() {
+                if should_send && tx.send(to_entry(&entry, timestamp)).is_err() {
                     break;
                 }
             }

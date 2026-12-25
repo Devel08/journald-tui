@@ -20,13 +20,11 @@ use ratatui::{
     },
 };
 use std::io::{self, Stdout};
-use std::sync::Arc;
-
-use std::sync::Mutex;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 
 use jiff::{Timestamp, tz::TimeZone};
 use std::time::Duration;
-use tokio::sync::mpsc::Receiver;
 
 use arboard::Clipboard;
 
@@ -636,7 +634,7 @@ impl Controller {
         }
     }
 
-    pub async fn run(
+    pub fn run(
         &mut self,
         terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     ) -> Result<(), Box<dyn std::error::Error>> {

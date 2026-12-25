@@ -2,12 +2,12 @@ use journald_tui::config::Config;
 use journald_tui::controller::Controller;
 use journald_tui::model::JournalEntry;
 use journald_tui::parser::start_log_stream;
+use std::sync::mpsc::sync_channel;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load();
 
-    let (tx, rx) = tokio::sync::mpsc::channel::<JournalEntry>(100);
+    let (tx, rx) = sync_channel::<JournalEntry>(100);
 
     let mut controller = Controller::with_config(rx, config);
     let global_filter = controller.global_filter();
@@ -17,7 +17,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let mut terminal = controller.init()?;
-    let res = controller.run(&mut terminal).await;
+    let res = controller.run(&mut terminal);
     controller.cleanup(&mut terminal)?;
 
     res
