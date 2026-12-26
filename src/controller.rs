@@ -43,6 +43,7 @@ pub struct Controller {
     scroll_state: ScrollbarState,
     table_area: Rect,
     sort_column: Option<usize>,
+    autofollow: bool,
 }
 
 enum LoopAction {
@@ -166,6 +167,7 @@ impl Controller {
             scroll_state: ScrollbarState::default(),
             table_area: Rect::default(),
             sort_column: None,
+            autofollow: false,
         }
     }
 
@@ -272,7 +274,32 @@ impl Controller {
                 matches.then(|| log.clone())
             })
             .collect();
+        if self.autofollow {
+            self.follow_latest();
+        }
         self.dirty = false;
+    }
+
+    fn follow_latest(&mut self) {
+        let Some(index) = self
+            .filtered_logs
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, log)| log.timestamp.parse::<i64>().unwrap_or(i64::MIN))
+            .map(|(index, _)| index)
+            .or_else(|| self.filtered_logs.len().checked_sub(1))
+        else {
+            return;
+        };
+        self.table_state.select(Some(index));
+        self.scroll_state = self.scroll_state.position(index);
+    }
+
+    fn toggle_autofollow(&mut self) {
+        self.autofollow = !self.autofollow;
+        if self.autofollow {
+            self.follow_latest();
+        }
     }
 
     pub fn draw_table(&mut self, f: &mut Frame, area: Rect) {
@@ -432,9 +459,10 @@ impl Controller {
             .constraints([Constraint::Min(0), Constraint::Length(12)])
             .split(area);
 
-        let hints = Paragraph::new(
-            " [↑] Up  [↓] Down  [/] Search [g] Global search mode [y] Copy message [q] Quit ",
-        )
+        let follow_state = if self.autofollow { "on" } else { "off" };
+        let hints = Paragraph::new(format!(
+            " [↑] Up  [↓] Down  [/] Search [g] Global search mode [y] Copy message [f] Autofollow: {follow_state} [q] Quit "
+        ))
         .style(style);
 
         let position = Paragraph::new(format!(
@@ -611,6 +639,12 @@ impl Controller {
                     self.is_searching = true;
                     self.table_state.select(Some(0));
                     self.scroll_state = self.scroll_state.position(0);
+                    LoopAction::Continue {
+                        should_render: true,
+                    }
+                }
+                KeyCode::Char('f') => {
+                    self.toggle_autofollow();
                     LoopAction::Continue {
                         should_render: true,
                     }
