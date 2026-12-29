@@ -702,15 +702,11 @@ impl Controller {
                 terminal.draw(|f| {
                     let size = f.area();
 
-                    //The table will be 33 rows (for 30 entries), so that the left out space can
-                    //be used for other stuff, like metadata when clicked on
-                    //some log
                     let chunks = Layout::default()
                         .direction(Direction::Vertical)
                         .constraints([
-                            Constraint::Percentage(70),
-                            Constraint::Length(3),
                             Constraint::Min(0),
+                            Constraint::Length(3),
                             Constraint::Length(1),
                             Constraint::Length(1),
                         ])
@@ -718,15 +714,14 @@ impl Controller {
 
                     // 0 - table
                     // 1 - metadata
-                    // 2 - space that we'll use up for something
-                    // 3 - status bar
-                    // 4 - search(?)
+                    // 2 - status bar
+                    // 3 - search(?)
 
                     self.draw_table(f, chunks[0]);
                     self.draw_metadata(f, chunks[1]);
-                    self.draw_status_bar(f, chunks[3]);
+                    self.draw_status_bar(f, chunks[2]);
                     if self.is_searching {
-                        self.draw_search(f, chunks[4]);
+                        self.draw_search(f, chunks[3]);
                     }
                 })?;
                 should_render = false;
