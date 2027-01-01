@@ -1,0 +1,160 @@
+.TH JOURNALD\-TUI 1 "January 2027" "journald\-tui 0.1.0" "User Commands"
+.SH NAME
+journald\-tui \- terminal UI for viewing and navigating systemd\-journald logs
+.SH SYNOPSIS
+.B journald\-tui
+.SH DESCRIPTION
+.B journald\-tui
+is a terminal user interface for reading
+.BR systemd-journald (8)
+logs.
+By default it shows the last ~100 journal entries and follows new entries as
+they arrive.
+.PP
+Entries are displayed in a table with columns for timestamp, unit, process,
+and message.
+Priorities 0\-3 (emergency through error) are shown in the critical color,
+priority 4 (warning) in the warning color, and all other priorities in the
+normal color.
+Selecting an entry shows a details panel with its PID, hostname, priority,
+process name, and full message.
+.PP
+The interface also supports filtering, sorting, copying a message to the
+clipboard, and searching the whole journal.
+.PP
+.B journald\-tui
+takes no command-line arguments.
+.SH USAGE
+.TP
+.B Up, Down
+Move the selection up or down.
+.TP
+.B /
+Start typing a search query.
+.TP
+.B Enter
+Finish editing the query.
+The filter stays applied.
+.TP
+.B Esc
+Clear the query and stop searching.
+.TP
+.B g
+Toggle global search over the whole journal.
+.TP
+.B f
+Toggle autofollow, which jumps to the newest matching entry.
+.TP
+.B y
+Copy the selected message to the clipboard.
+.TP
+.B q
+Quit.
+.PP
+The mouse can also be used: scroll to move the selection, click a row to
+select it, and click a column header to sort by that column.
+.SH SEARCHING
+Typing after
+.B /
+filters the entries already loaded, updating as you type.
+To search the entire journal instead, enter the query and press
+.BR g .
+This scans from the beginning of the journal, so the first results can take a
+moment to appear.
+Press
+.B g
+again to return to the live tail.
+.PP
+A plain string is matched against the message and is case-sensitive.
+A query can also be built from comma-separated
+.IR key : value
+pairs, all of which must match for an entry to be shown:
+.TP
+.B message
+Log message.
+.TP
+.B unit
+systemd unit (\fI_SYSTEMD_UNIT\fR).
+.TP
+.B process
+Process name.
+.TP
+.B hostname
+Hostname.
+.TP
+.B timestamp
+Displayed timestamp, in
+.B dd.mm.yyyy hh:mm:ss
+format.
+.PP
+For example:
+.PP
+.RS 4
+.EX
+unit:sshd,message:Accepted
+.EE
+.RE
+.PP
+Values match as substrings, so the example above finds SSH entries containing
+"Accepted" and nothing else.
+Quotes around values are stripped.
+If the query does not parse as a list of
+.IR key : value
+pairs, it falls back to a plain message match.
+.SH CONFIGURATION
+On first run,
+.B journald\-tui
+creates
+.I $XDG_CONFIG_HOME/journald\-tui/config.toml
+or
+.IR ~/.config/journald\-tui/config.toml
+if
+.B XDG_CONFIG_HOME
+is not set.
+The file is created with the default theme:
+.PP
+.RS 4
+.EX
+[theme]
+header_bg = "lightblue"
+header_fg = "black"
+selected_bg = "darkgray"
+
+priority_critical_fg = "red"
+priority_warning_fg = "lightyellow"
+priority_normal_fg = "gray"
+
+metadata_label_fg = "cyan"
+status_bar_bg = "gray"
+status_bar_fg = "black"
+.EE
+.RE
+.PP
+Colors use ratatui's color names, for example
+.BR black ,
+.BR red ,
+.BR lightblue ,
+and
+.BR darkgray .
+If the file fails to parse, an error is printed and the default values are
+used.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/journald\-tui/config.toml
+Configuration file, when
+.B XDG_CONFIG_HOME
+is set.
+.TP
+.I ~/.config/journald\-tui/config.toml
+Configuration file, when
+.B XDG_CONFIG_HOME
+is not set.
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+Base directory for the configuration file.
+Defaults to
+.IR ~/.config .
+.SH SEE ALSO
+.BR journalctl (1),
+.BR systemd-journald.service (8)
